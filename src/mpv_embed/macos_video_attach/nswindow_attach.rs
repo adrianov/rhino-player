@@ -151,6 +151,8 @@ pub(super) fn start_session<W: IsA<gtk::Widget>>(
     sizer: &W,
 ) -> Result<RenderSession, String> {
     let overlay: OverlayCell = Rc::new(RefCell::new(None));
+    // Hook GDK paint before the display link can flush.
+    super::super::macos_gl_gate::bind_widget_paint(sizer_widget);
     let (display_link, redraw_handle) =
         super::super::macos_video_displaylink::DisplayLinkDriver::install(native.layer.clone())?;
     sync_layer_frame_now(&native.layer, sizer, None, Some(redraw_handle.as_ref()));

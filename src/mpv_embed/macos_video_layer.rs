@@ -103,6 +103,8 @@ define_class!(
 
         #[unsafe(method(display))]
         fn display_locked(&self) {
+            // Gate vs GTK GdkGLContext make_current/flush (AppleMetalOpenGLRenderer).
+            let _gl = crate::mpv_embed::macos_gl_gate::enter();
             let _pass = self.ivars().display_lock.lock();
             unsafe {
                 let _: () = msg_send![super(self), display];
@@ -160,11 +162,18 @@ impl RhinoMpvGlLayer {
 
     /// Draw one frame on the calling (CVDisplayLink) thread and commit it in an explicit
     /// `CATransaction`, so the WindowServer composites it without waiting for the main thread.
-    pub fn display_now(&self) {
+    ///
+    /// Returns `false` when GTK already holds the GL gate. The caller must retry; blocking
+    /// here deadlocks `CVDisplayLinkStop`, which waits for this callback to return.
+    pub fn display_now(&self) -> bool {
+        let Some(_gate) = crate::mpv_embed::macos_gl_gate::try_enter() else {
+            return false;
+        };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         self.display();
         CATransaction::commit();
+        true
     }
 
     /// Update the layer's backing scale (`contentsScale`) so the FBO mpv renders into

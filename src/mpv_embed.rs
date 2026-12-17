@@ -3,6 +3,11 @@
 mod gl_platform;
 
 #[cfg(target_os = "macos")]
+pub(crate) mod macos_gl_gate;
+#[cfg(not(target_os = "macos"))]
+#[path = "macos_gl_gate_stub.rs"]
+pub(crate) mod macos_gl_gate;
+#[cfg(target_os = "macos")]
 pub(crate) mod macos_video_attach;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_video_bundle;

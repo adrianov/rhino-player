@@ -1,4 +1,10 @@
 pub(crate) fn wire_preview_gl(st: &Rc<SeekPreviewState>) {
+    crate::mpv_embed::macos_gl_gate::bind_widget_paint(&st.gl);
+    // RUN_LAST: this runs before GTK realizes the GdkGLContext.
+    st.gl.connect_create_context(|_| {
+        crate::mpv_embed::macos_gl_gate::hold_realize();
+        None
+    });
     wire_gl_unrealize(st);
     wire_gl_render(st);
     wire_gl_realize(st);
@@ -8,7 +14,7 @@ pub(crate) fn wire_preview_gl(st: &Rc<SeekPreviewState>) {
 fn wire_gl_unrealize(st: &Rc<SeekPreviewState>) {
     let pr_unrealize = Rc::clone(&st.preview);
     st.gl.connect_unrealize(move |a| {
-        a.make_current();
+        let _g = crate::mpv_embed::macos_gl_gate::make_current(a);
         if let Some(old) = pr_unrealize.borrow_mut().take() {
             old.dispose(a);
         }
@@ -20,7 +26,7 @@ fn wire_gl_render(st: &Rc<SeekPreviewState>) {
     let pr_draw = Rc::clone(&st.preview);
     let gl_draw = st.gl.clone();
     st.gl.connect_render(move |area, _| {
-        area.make_current();
+        let _g = crate::mpv_embed::macos_gl_gate::make_current(area);
         if let Some(p) = pr_draw.borrow().as_ref() {
             p.draw(&gl_draw);
         }
@@ -31,12 +37,14 @@ fn wire_gl_render(st: &Rc<SeekPreviewState>) {
 fn wire_gl_realize(st: &Rc<SeekPreviewState>) {
     let st_realize = Rc::clone(st);
     st.gl.connect_realize(move |a| {
-        a.make_current();
+        crate::mpv_embed::macos_gl_gate::bind_widget_paint(a);
+        let _g = crate::mpv_embed::macos_gl_gate::make_current(a);
         if create_preview_on_realize(&st_realize, a) && seek_due_after_realise(&st_realize) {
             crate::preview_debug::info("realise while hover open — seek now");
             let st2 = Rc::clone(&st_realize);
             glib::idle_add_local_once(move || run_preview_seek_now(&st2));
         }
+        crate::mpv_embed::macos_gl_gate::release_realize_hold();
     });
 }
 

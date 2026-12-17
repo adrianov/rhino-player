@@ -62,8 +62,9 @@ unsafe extern "C-unwind" fn display_link_callback(
         state.pending.store(false, Ordering::Release);
         return 0;
     }
-    if state.pending.swap(false, Ordering::AcqRel) {
-        state.layer.display_now();
+    if state.pending.swap(false, Ordering::AcqRel) && !state.layer.display_now() {
+        // GTK holds the GL gate. Leave the frame pending; blocking would deadlock Stop.
+        state.pending.store(true, Ordering::Release);
     }
     0
 }

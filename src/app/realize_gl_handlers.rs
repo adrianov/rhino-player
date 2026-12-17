@@ -19,7 +19,8 @@ fn mpv_gl_realize_attach_now(
     file_boot_rz: &Rc<RefCell<Option<PathBuf>>>,
     vp_realize: &Rc<RefCell<db::VideoPrefs>>,
 ) {
-    area.make_current();
+    crate::mpv_embed::macos_gl_gate::bind_widget_paint(area);
+    let _gl_gate = crate::mpv_embed::macos_gl_gate::make_current(area);
     let init = {
         let mut v = vp_realize.borrow_mut();
         MpvBundle::new(area, &mut v)
@@ -70,7 +71,7 @@ fn mpv_gl_render_frame(
     gl_bundle_drop: &gtk::GLArea,
     win_hide: Option<&adw::ApplicationWindow>,
 ) -> glib::Propagation {
-    area.make_current();
+    let _gl_gate = crate::mpv_embed::macos_gl_gate::make_current(area);
     if td.replace(false) {
         gl_quit_teardown(area, p_draw, app_rd, gl_bundle_drop, win_hide);
         return glib::Propagation::Stop;
@@ -103,7 +104,7 @@ fn gl_quit_teardown(
     let app_q = app_rd.clone();
     let gl_q = gl_bundle_drop.clone();
     glib::idle_add_local_once(move || {
-        gl_q.make_current();
+        let _gl_gate = crate::mpv_embed::macos_gl_gate::make_current(&gl_q);
         if let Some(b) = to_drop {
             b.dispose_for_quit(&gl_q);
         }

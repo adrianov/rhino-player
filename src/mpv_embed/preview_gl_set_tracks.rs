@@ -58,7 +58,7 @@ impl MpvPreviewGl {
         if !area.is_realized() {
             return;
         }
-        area.make_current();
+        let _g = crate::mpv_embed::macos_gl_gate::make_current(area);
         self.clear_with_raw_gl();
     }
 
@@ -85,7 +85,7 @@ impl MpvPreviewGl {
 
     /// Tear down render context + mpv without running [`Mpv`]'s [`Drop`] (aborts with `vo=libmpv`).
     pub fn dispose(self, gl_area: &gtk::GLArea) {
-        gl_area.make_current();
+        let _g = crate::mpv_embed::macos_gl_gate::make_current(gl_area);
         let Self {
             _gl: _,
             mut mpv,
