@@ -17,6 +17,17 @@ use gl_platform::GlDynLib;
 // `mpv_embed/linux_egl_helpers.rs` and are included into the same module.
 // The Linux EGL render pipeline lives in `mpv_bundle_egl_linux.rs`.
 
+/// Seconds of packet cache kept ahead of the playhead on the main player.
+const CACHE_SECS: f64 = 20.0;
+/// Byte ceiling for the forward demuxer cache; high-bitrate files still fit [`CACHE_SECS`].
+const DEMUX_MAX_BYTES: &str = "512MiB";
+
+fn set_cache_opt<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str, value: T) {
+    if let Err(e) = init.set_option(name, value) {
+        eprintln!("[rhino] mpv: set {name} failed: {e:?}");
+    }
+}
+
 fn wait_event_err_is_load_fail(err: &libmpv2::Error) -> bool {
     match err {
         libmpv2::Error::Raw(code) => matches!(
@@ -136,6 +147,12 @@ impl MpvBundle {
         // `pause` from leaking across sessions.
         let _ = init.set_option("save-position-on-quit", "no");
         let _ = init.set_option("resume-playback", "no");
+        // Local files otherwise keep only ~1 s of readahead; cap cache so pause/preload
+        // does not fill the whole byte ceiling.
+        set_cache_opt(&init, "cache", "yes");
+        set_cache_opt(&init, "cache-secs", CACHE_SECS);
+        set_cache_opt(&init, "demuxer-max-bytes", DEMUX_MAX_BYTES);
+        set_cache_opt(&init, "demuxer-readahead-secs", CACHE_SECS);
         // Plain **`display-resample`** + **`report_swap`** via [apply_mpv_video_init] when Smooth off (Linux + macOS).
         Ok(())
     }
