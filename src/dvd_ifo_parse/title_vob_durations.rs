@@ -7,7 +7,7 @@ mod title_pgc;
 #[path = "title_vob_sector_durs.rs"]
 mod title_vob_sector_durs;
 
-use title_pgc::title_cells;
+use title_pgc::{TitleCell, title_cells};
 
 /// Whole-title PGC playback length for one VTS title track (`TTN`, 1-based).
 #[must_use]
@@ -28,29 +28,89 @@ pub fn title_set_playback_sec(chapter_vob: &Path) -> Option<f64> {
 
 /// Per on-disk chapter `.vob` durations for the disc feature queue (`timeline_chapter_paths`).
 pub fn title_vob_durations(chapter_vob: &Path) -> Option<Vec<f64>> {
+    first_block_probe(chapter_vob).map(|probe| probe.durs)
+}
+
+/// Layout evidence for the feature queue's opening block: per-`.vob` durations plus whether the
+/// leading content is a menu / preamble block rather than the film's first chunk. Consumers:
+/// `movie_entry_global_sec` — a fresh disc open may skip a preamble but must never skip the
+/// opening chunk of a normally split film.
+pub(super) struct FirstBlockProbe {
+    /// Per on-disk `.vob` durations for the whole feature queue.
+    pub(super) durs: Vec<f64>,
+    /// First `.vob` holds whole cells only and is far smaller than the later film chunks.
+    pub(super) preamble_block: bool,
+    /// First PGC cell is a duration outlier vs the rest (menu loop vs chapter pacing).
+    pub(super) first_cell_outlier: bool,
+}
+
+/// Durations for the whole feature queue plus preamble evidence from the first title-set block.
+pub(super) fn first_block_probe(chapter_vob: &Path) -> Option<FirstBlockProbe> {
     let paths = crate::dvd_entity::timeline_chapter_paths(chapter_vob)?;
-    map_disc_paths_by_sector(&paths)
-}
-
-fn block_durations(block: &[PathBuf]) -> Option<Vec<f64>> {
-    let cells = title_cells(&block[0])?;
-    let block_durs = title_vob_sector_durs::map_cells_by_sector(&cells, block)?;
-    (block_durs.len() == block.len()).then_some(block_durs)
-}
-
-fn map_disc_paths_by_sector(paths: &[PathBuf]) -> Option<Vec<f64>> {
-    let mut out = Vec::with_capacity(paths.len());
+    let mut probe = FirstBlockProbe {
+        durs: Vec::with_capacity(paths.len()),
+        preamble_block: false,
+        first_cell_outlier: false,
+    };
     let mut i = 0;
     while i < paths.len() {
-        let tid = crate::dvd_entity::vob_title_id(&paths[i])?;
-        let mut j = i + 1;
-        while j < paths.len() && crate::dvd_entity::vob_title_id(&paths[j]) == Some(tid) {
-            j += 1;
-        }
-        out.extend(block_durations(&paths[i..j])?);
-        i = j;
+        let end = title_block_end(&paths, i)?;
+        append_block(&paths[i..end], i == 0, &mut probe)?;
+        i = end;
     }
-    Some(out)
+    Some(probe)
+}
+
+/// Sector-mapped durations of one title-set block appended to the queue, with preamble evidence
+/// captured when the block opens the queue.
+fn append_block(block: &[PathBuf], first: bool, probe: &mut FirstBlockProbe) -> Option<()> {
+    let cells = title_cells(&block[0])?;
+    let block_durs = title_vob_sector_durs::map_cells_by_sector(&cells, block)?;
+    if block_durs.len() != block.len() {
+        return None;
+    }
+    if first {
+        note_first_block(probe, &cells, block);
+    }
+    probe.durs.extend(block_durs);
+    Some(())
+}
+
+/// End of the run of same-title-set `.vob` files starting at [start] (at least `start + 1`).
+fn title_block_end(paths: &[PathBuf], start: usize) -> Option<usize> {
+    let tid = crate::dvd_entity::vob_title_id(&paths[start])?;
+    let mut end = start + 1;
+    while end < paths.len() && crate::dvd_entity::vob_title_id(&paths[end]) == Some(tid) {
+        end += 1;
+    }
+    Some(end)
+}
+
+/// Preamble evidence comes from the queue's first block only.
+fn note_first_block(probe: &mut FirstBlockProbe, cells: &[TitleCell], block: &[PathBuf]) {
+    probe.preamble_block = title_vob_sector_durs::first_segment_is_preamble_block(cells, block);
+    probe.first_cell_outlier = cell_outlier_opener(cells);
+}
+
+/// Menu loops run several times longer than a normal chapter cell: true when the opening cell is
+/// at least twice the median of the remaining cells. Uniform pacing (a film's chapter cells)
+/// stays false, so `first_mark_share` cannot skip the opening chapter.
+fn cell_outlier_opener(cells: &[TitleCell]) -> bool {
+    if cells.len() < 2 {
+        return false;
+    }
+    let mut rest: Vec<f64> = cells[1..].iter().map(|c| c.dur_sec).collect();
+    rest.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = median_of_sorted(&rest);
+    median > 0.0 && cells[0].dur_sec >= 2.0 * median
+}
+
+/// Median of an already-sorted non-empty slice.
+fn median_of_sorted(sorted: &[f64]) -> f64 {
+    match sorted.len() % 2 {
+        1 => sorted[sorted.len() / 2],
+        _ => (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0,
+    }
 }
 
 /// Whole-title seconds from IFO cell playback times (sum of all cells in the main PGC).

@@ -62,14 +62,16 @@ fn feature_title_context(disc: &Path) -> Option<(std::path::PathBuf, u32, u32)> 
     Some((vts_dir, vts_id, feature_ttn))
 }
 
-/// Entry seconds from the feature's first VOB: substantial first segment, else first mark.
+/// Entry seconds from the feature's first VOB: leading menu-preamble segment, else first mark.
+/// Both heuristics need preamble evidence (see [title_vob_durations::FirstBlockProbe]); a plain
+/// film split must open at 0.
 fn entry_sec_from_first_vob(first_vob: &Path) -> Option<f64> {
-    let durs = title_vob_durations(first_vob)?;
-    if let Some(first_seg) = first_substantial_share(&durs) {
+    let probe = title_vob_durations::first_block_probe(first_vob)?;
+    if let Some(first_seg) = first_substantial_share(&probe) {
         return Some(first_seg);
     }
     let marks = chapter_marks_from_vob(first_vob)?;
-    first_mark_share(&marks)
+    first_mark_share(&marks, &probe)
 }
 
 /// Whole-title seconds of every pre-feature title-table entry, when substantial.
@@ -84,18 +86,30 @@ fn skip_before_feature_ttn(ifo: &Path, feature_ttn: u32) -> Option<f64> {
     (skip >= MIN_SUBSTANTIAL_SEC).then_some(skip)
 }
 
-/// First on-disk segment when it is a substantial minority share of the title total.
-fn first_substantial_share(durs: &[f64]) -> Option<f64> {
-    let total: f64 = durs.iter().sum();
-    durs.first().copied().filter(|&first_seg| {
-        durs.len() > 1 && first_seg >= MIN_SUBSTANTIAL_SEC && first_seg <= total * 0.35
+/// First on-disk segment when it is a substantial minority share of the title total **and** the
+/// first `.vob` is a preamble block (whole cells, far smaller than the later film chunks). A
+/// 4×1 GiB film split satisfies the share alone — its opening chunk is 25–35% of the title.
+fn first_substantial_share(probe: &title_vob_durations::FirstBlockProbe) -> Option<f64> {
+    let total: f64 = probe.durs.iter().sum();
+    probe.durs.first().copied().filter(|&first_seg| {
+        probe.preamble_block
+            && probe.durs.len() > 1
+            && first_seg >= MIN_SUBSTANTIAL_SEC
+            && first_seg <= total * 0.35
     })
 }
 
-/// First IFO chapter mark when it is a substantial minority share of the title length.
-fn first_mark_share(marks: &IfoChapterMarks) -> Option<f64> {
+/// First IFO chapter mark when it is a substantial minority share of the title length **and** the
+/// first cell is a duration outlier (single-file menu layout: the menu loop is chapter 1).
+fn first_mark_share(
+    marks: &IfoChapterMarks,
+    probe: &title_vob_durations::FirstBlockProbe,
+) -> Option<f64> {
     let first = marks.mark_secs.first().copied()?;
-    (first >= MIN_SUBSTANTIAL_SEC && first <= marks.title_sec * 0.35).then_some(first)
+    (probe.first_cell_outlier
+        && first >= MIN_SUBSTANTIAL_SEC
+        && first <= marks.title_sec * 0.35)
+        .then_some(first)
 }
 
 pub(super) fn vts_id_from_path(path: &Path) -> Option<u32> {

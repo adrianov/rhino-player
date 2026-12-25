@@ -50,4 +50,41 @@ fn fritt_main_title_skips_menu_preamble() {
         "menu block ~17m before movie, got {entry:.1}s"
     );
 }
+/// Sample disc root comes from untracked local configuration: set `RHINO_DVD_SEDMOY_DIR` to the
+/// Sedmoy Sputnik (1967) DVD5 rip root when running sample tests locally. Skips silently
+/// otherwise.
+///
+/// Regression: the film is a 4×1 GiB split whose opening chunk is a 29% share of the title —
+/// the old `first_substantial_share` treated it as a menu preamble and fresh opens started at
+/// ~24:44 (the first chunk's length). The IFO cells cut mid-file, so it must open at 0.
+#[test]
+fn sedmoy_fresh_open_starts_at_zero() {
+    let Some(disc) = std::env::var_os("RHINO_DVD_SEDMOY_DIR").map(PathBuf::from) else {
+        return;
+    };
+    if !disc.join("VIDEO_TS").is_dir() {
+        return;
+    }
+    let main = main_title_from_disc(&disc).expect("main title");
+    assert_eq!(main, (1, 1), "feature VTS_01 TTN 1, 19 chapters");
+    assert_eq!(
+        movie_entry_global_sec(&disc),
+        None,
+        "mid-cell 1 GiB split is not a menu preamble"
+    );
+    assert_feature_chain_durs(&disc);
+}
+
+/// Pins the sector-mapped per-VOB durations behind the refactor: four 1 GiB chunks summing to the
+/// unified title length already persisted in the DB (5064.72 s).
+fn assert_feature_chain_durs(disc: &Path) {
+    let first_vob = disc.join("VIDEO_TS").join("VTS_01_1.VOB");
+    let durs = title_vob_durations(&first_vob).expect("feature queue durations");
+    assert_eq!(durs.len(), 4, "one 1 GiB chunk per feature VOB");
+    let total: f64 = durs.iter().sum();
+    assert!(
+        (total - 5064.72).abs() < 1.0,
+        "feature chain ≈ 84.4 min (DB duration), got {total:.2}s"
+    );
+}
 

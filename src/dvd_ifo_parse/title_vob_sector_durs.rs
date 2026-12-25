@@ -66,3 +66,30 @@ fn spread_overlap(durs: &mut [f64], bounds: &[u64], first: u64, last: u64, span:
 fn file_for_sector(bounds: &[u64], sec: u64) -> Option<usize> {
     bounds.windows(2).position(|w| w[0] <= sec && sec < w[1])
 }
+/// The first on-disk `.vob` is a menu-preamble block: it holds whole cells only (no cell straddles
+/// its end boundary — 1 GiB film splits cut mid-cell) and its sector span is far below the later
+/// film chunks (preambles hold stills / short clips, never a full-capacity chunk).
+pub(super) fn first_segment_is_preamble_block(cells: &[TitleCell], paths: &[PathBuf]) -> bool {
+    let Some(bounds) = file_sector_bounds(paths) else {
+        return false;
+    };
+    bounds.len() >= 3
+        && no_cell_straddles_first_edge(cells, bounds[1])
+        && first_file_far_below_rest(&bounds)
+}
+
+/// No cell crosses from file 1 into file 2: the first `.vob` is one logical cell block.
+fn no_cell_straddles_first_edge(cells: &[TitleCell], edge: u64) -> bool {
+    cells
+        .iter()
+        .all(|c| !(u64::from(c.first_sector) < edge && u64::from(c.last_sector) >= edge))
+}
+
+/// First file's sector span is at most 80% of the largest later chunk.
+fn first_file_far_below_rest(bounds: &[u64]) -> bool {
+    let rest_max = (1..bounds.len() - 1)
+        .map(|i| bounds[i + 1] - bounds[i])
+        .max()
+        .unwrap_or(0);
+    rest_max > 0 && (bounds[1] - bounds[0]) * 5 <= rest_max * 4
+}
